@@ -17,6 +17,22 @@ android {
         versionName = "1.0.$runNumber"
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = rootProject.file("signing/gameagent.jks")
+            storePassword = "gameagent2026"
+            keyAlias = "gameagent"
+            keyPassword = "gameagent2026"
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = false
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
