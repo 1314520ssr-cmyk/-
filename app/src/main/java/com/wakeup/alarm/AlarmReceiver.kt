@@ -12,7 +12,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 val list = AlarmStore.load(ctx)
                 val a = list.firstOrNull { it.id == id }
                 if (a != null) {
-                    if (a.repeat) {
+                    if (a.days != 0) {
                         Scheduler.schedule(ctx, a)
                     } else {
                         a.enabled = false

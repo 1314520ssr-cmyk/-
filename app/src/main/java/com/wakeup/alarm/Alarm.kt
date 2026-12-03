@@ -13,7 +13,10 @@ data class Alarm(
     var hour: Int,
     var minute: Int,
     var enabled: Boolean,
-    var repeat: Boolean
+    var days: Int,
+    var label: String,
+    var vibrate: Boolean,
+    var checks: Int
 )
 
 object AlarmStore {
@@ -27,7 +30,13 @@ object AlarmStore {
             val arr = JSONArray(s)
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                out.add(Alarm(o.getInt("id"), o.getInt("h"), o.getInt("m"), o.getBoolean("e"), o.getBoolean("r")))
+                val d = if (o.has("d")) o.getInt("d") else if (o.optBoolean("r", true)) 127 else 0
+                out.add(
+                    Alarm(
+                        o.getInt("id"), o.getInt("h"), o.getInt("m"), o.getBoolean("e"),
+                        d, o.optString("l", ""), o.optBoolean("v", true), o.optInt("c", 2)
+                    )
+                )
             }
         } catch (e: Exception) {
         }
@@ -40,7 +49,8 @@ object AlarmStore {
         for (a in list) {
             arr.put(
                 JSONObject().put("id", a.id).put("h", a.hour).put("m", a.minute)
-                    .put("e", a.enabled).put("r", a.repeat)
+                    .put("e", a.enabled).put("d", a.days).put("l", a.label)
+                    .put("v", a.vibrate).put("c", a.checks)
             )
         }
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
@@ -54,14 +64,20 @@ object Scheduler {
     const val ACT_CHECK = "com.wakeup.alarm.CHECK"
     private const val CHECK_BASE = 100000
 
-    fun nextTime(hour: Int, minute: Int): Long {
-        val c = Calendar.getInstance()
-        c.set(Calendar.HOUR_OF_DAY, hour)
-        c.set(Calendar.MINUTE, minute)
-        c.set(Calendar.SECOND, 0)
-        c.set(Calendar.MILLISECOND, 0)
-        if (c.timeInMillis <= System.currentTimeMillis() + 2000L) c.add(Calendar.DAY_OF_YEAR, 1)
-        return c.timeInMillis
+    fun nextTime(hour: Int, minute: Int, days: Int = 0): Long {
+        val now = System.currentTimeMillis()
+        for (add in 0..7) {
+            val c = Calendar.getInstance()
+            c.add(Calendar.DAY_OF_YEAR, add)
+            c.set(Calendar.HOUR_OF_DAY, hour)
+            c.set(Calendar.MINUTE, minute)
+            c.set(Calendar.SECOND, 0)
+            c.set(Calendar.MILLISECOND, 0)
+            val idx = (c.get(Calendar.DAY_OF_WEEK) + 5) % 7
+            val dayOk = days == 0 || ((days shr idx) and 1) == 1
+            if (dayOk && c.timeInMillis > now + 2000L) return c.timeInMillis
+        }
+        return now + 86400000L
     }
 
     private fun pending(ctx: Context, action: String, id: Int, req: Int, index: Int): PendingIntent {
@@ -93,7 +109,7 @@ object Scheduler {
             cancel(ctx, a.id)
             return
         }
-        setClock(ctx, nextTime(a.hour, a.minute), pending(ctx, ACT_FIRE, a.id, a.id, 0))
+        setClock(ctx, nextTime(a.hour, a.minute, a.days), pending(ctx, ACT_FIRE, a.id, a.id, 0))
     }
 
     fun cancel(ctx: Context, id: Int) {

@@ -36,6 +36,7 @@ class AlarmActivity : Activity() {
     private lateinit var doneTitle: TextView
     private lateinit var doneSub: TextView
     private lateinit var closeBtn: TextView
+    private lateinit var tipView: TextView
     private lateinit var countdown: TextView
     private lateinit var checkSub: TextView
     private lateinit var checkBtn: TextView
@@ -110,9 +111,8 @@ class AlarmActivity : Activity() {
         closeBtn.background = roundBg(C.SURFACE, dp(40).toFloat())
         closeBtn.pressable { completeRing() }
         ringBox.addView(closeBtn, lp(dp(240), dp(80)))
-        val tip = tv(13f, C.MUTED, "sans-serif")
-        tip.text = "关闭后过几分钟会再确认你是否起床"
-        ringBox.addView(tip, lp(WRAP, WRAP, 24))
+        tipView = tv(13f, C.MUTED, "sans-serif")
+        ringBox.addView(tipView, lp(WRAP, WRAP, 24))
         stage.addView(ringBox, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER))
 
         // check: tap to confirm
@@ -235,13 +235,14 @@ class AlarmActivity : Activity() {
 
     private fun showRing() {
         pulse?.cancel()
-        tvTitle.text = "起床啦"
+        tvTitle.text = if (AlarmState.label.isBlank()) "起床啦" else AlarmState.label
+        tipView.text = if (AlarmState.totalChecks > 0) "关闭后过几分钟会再确认你是否起床" else ""
         swap(ringBox, checkBox)
     }
 
     private fun showCheck() {
         tvTitle.text = "还醒着吗？"
-        checkSub.text = "确认 " + (AlarmState.checkIndex + 1) + " / " + AlarmService.CHECK_COUNT
+        checkSub.text = "确认 " + (AlarmState.checkIndex + 1) + " / " + AlarmState.totalChecks
         swap(checkBox, ringBox)
         pulse?.cancel()
         val a = ValueAnimator.ofFloat(1f, 1.07f)
@@ -263,13 +264,14 @@ class AlarmActivity : Activity() {
         closing = true
         startService(Intent(this, AlarmService::class.java).setAction(AlarmService.ACT_RING_DONE))
         val mins = AlarmService.CHECK_DELAY_MS / 60000L
-        showDone("起床成功", "$mins 分钟后我会再确认一次，别又睡着了。")
+        if (AlarmState.totalChecks > 0) showDone("起床成功", "$mins 分钟后我会再确认一次，别又睡着了。")
+        else showDone("起床成功", "今天也要加油。")
         handler.postDelayed({ finish() }, 2600L)
     }
 
     private fun onCheckTap() {
         if (closing) return
-        val more = AlarmState.checkIndex + 1 < AlarmService.CHECK_COUNT
+        val more = AlarmState.checkIndex + 1 < AlarmState.totalChecks
         closing = true
         startService(Intent(this, AlarmService::class.java).setAction(AlarmService.ACT_CHECK_DONE))
         if (more) showDone("收到", "还会再确认一次。") else showDone("今天也要加油", "闹钟已全部结束。")

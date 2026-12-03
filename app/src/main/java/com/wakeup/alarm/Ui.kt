@@ -14,6 +14,7 @@ import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
+import java.util.Locale
 
 object C {
     val BG = Color.parseColor("#0D0D0F")
@@ -147,5 +148,37 @@ fun Activity.preferHighRefresh() {
         a.preferredRefreshRate = hz
         window.attributes = a
     } catch (e: Exception) {
+    }
+}
+
+object Fmt {
+    private val names = arrayOf("一", "二", "三", "四", "五", "六", "日")
+
+    fun is24(ctx: Context): Boolean {
+        val p = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        return if (p.contains("h24")) p.getBoolean("h24", true)
+        else android.text.format.DateFormat.is24HourFormat(ctx)
+    }
+
+    fun set24(ctx: Context, v: Boolean) {
+        ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean("h24", v).apply()
+    }
+
+    fun period(h: Int): String = if (h < 12) "上午" else "下午"
+
+    fun time(h: Int, m: Int, h24: Boolean): String {
+        if (h24) return String.format(Locale.US, "%02d:%02d", h, m)
+        val hh = if (h % 12 == 0) 12 else h % 12
+        return String.format(Locale.US, "%d:%02d", hh, m)
+    }
+
+    fun daysText(d: Int): String {
+        if (d == 0) return "仅一次"
+        if (d == 127) return "每天"
+        if (d == 31) return "工作日"
+        if (d == 96) return "周末"
+        val parts = ArrayList<String>()
+        for (i in 0..6) if (((d shr i) and 1) == 1) parts.add(names[i])
+        return "周" + parts.joinToString("、")
     }
 }

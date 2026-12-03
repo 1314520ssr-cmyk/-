@@ -33,6 +33,9 @@ object AlarmState {
     @Volatile var checkIndex = 0
     @Volatile var lastTouch = 0L
     @Volatile var checkDeadline = 0L
+    @Volatile var totalChecks = 2
+    @Volatile var vibrate = true
+    @Volatile var label = ""
     var listener: (() -> Unit)? = null
 
     fun notifyChanged() {
@@ -84,12 +87,12 @@ class AlarmService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACT_RING_DONE -> {
-                Scheduler.scheduleCheck(this, AlarmState.alarmId, 0, CHECK_DELAY_MS)
+                if (AlarmState.totalChecks > 0) Scheduler.scheduleCheck(this, AlarmState.alarmId, 0, CHECK_DELAY_MS)
                 endAll()
             }
             ACT_CHECK_DONE -> {
                 val next = AlarmState.checkIndex + 1
-                if (next < CHECK_COUNT) Scheduler.scheduleCheck(this, AlarmState.alarmId, next, CHECK_DELAY_MS)
+                if (next < AlarmState.totalChecks) Scheduler.scheduleCheck(this, AlarmState.alarmId, next, CHECK_DELAY_MS)
                 endAll()
             }
             ACT_FORCE -> {
@@ -108,6 +111,10 @@ class AlarmService : Service() {
     private fun begin(id: Int, phase: Int, index: Int) {
         stopOutput()
         val now = System.currentTimeMillis()
+        val cfg = AlarmStore.load(this).firstOrNull { it.id == id }
+        AlarmState.totalChecks = cfg?.checks ?: 2
+        AlarmState.vibrate = cfg?.vibrate ?: true
+        AlarmState.label = cfg?.label ?: ""
         AlarmState.alarmId = id
         AlarmState.phase = phase
         AlarmState.checkIndex = index
@@ -354,7 +361,7 @@ class AlarmService : Service() {
         clipIds = findClips()
         errs = 0
         if (clipIds.isEmpty() && tts == null) initTts()
-        startVibration()
+        if (AlarmState.vibrate) startVibration()
         applyVolume()
         handler.post(loop)
         handler.postDelayed(tick, 2000L)
