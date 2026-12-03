@@ -1,0 +1,81 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack project.zip
+        run: |
+          if [ -f project.zip ]; then
+            unzip -o project.zip
+            git rm -f project.zip
+            if [ -f delete_files.txt ]; then
+              while IFS= read -r line || [ -n "$line" ]; do
+                f="$(printf '%s' "$line" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+                case "$f" in
+                  ""|\#*) continue ;;
+                  /*|*..*) echo "skip unsafe path: $f" ;;
+                  app/*)
+                    if [ -f "$f" ]; then rm -f "$f"; echo "deleted: $f"; else echo "not found: $f"; fi ;;
+                  *) echo "skip outside app/: $f" ;;
+                esac
+              done < delete_files.txt
+              rm -f delete_files.txt
+            fi
+            git config user.name "github-actions"
+            git config user.email "actions@github.com"
+            git add -A
+            git commit -m "Unpack project.zip" || true
+            git push
+          fi
+
+      - name: Ensure signing key
+        run: |
+          if [ ! -f signing/gameagent.jks ]; then
+            mkdir -p signing
+            keytool -genkeypair -keystore signing/gameagent.jks \
+              -storepass gameagent2026 -keypass gameagent2026 \
+              -alias gameagent -keyalg RSA -keysize 2048 -validity 36500 \
+              -dname "CN=GameAgent, O=Personal, C=CN"
+            git config user.name "github-actions"
+            git config user.email "actions@github.com"
+            git add signing/gameagent.jks
+            git commit -m "Add signing key"
+            git push
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build release APK
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Upload APK as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameAgent-apk
+          path: app/build/outputs/apk/release/*.apk
+
+      - name: Publish as Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" \
+            app/build/outputs/apk/release/app-release.apk \
+            --title "build ${{ github.run_number }}" --notes "自动构建"
