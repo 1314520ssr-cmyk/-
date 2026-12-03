@@ -81,8 +81,11 @@ object Scheduler {
         )
 
     private fun setClock(ctx: Context, at: Long, pi: PendingIntent) {
-        val am = ctx.getSystemService(AlarmManager::class.java)
-        am.setAlarmClock(AlarmManager.AlarmClockInfo(at, showIntent(ctx)), pi)
+        try {
+            val am = ctx.getSystemService(AlarmManager::class.java)
+            am.setAlarmClock(AlarmManager.AlarmClockInfo(at, showIntent(ctx)), pi)
+        } catch (e: SecurityException) {
+        }
     }
 
     fun schedule(ctx: Context, a: Alarm) {

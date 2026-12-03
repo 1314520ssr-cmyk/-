@@ -4,12 +4,14 @@ import android.Manifest
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.app.Activity
+import android.app.AlarmManager
 import android.app.AlertDialog
 import android.app.NotificationManager
 import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -44,6 +46,8 @@ class MainActivity : Activity() {
     private var alarms: MutableList<Alarm> = mutableListOf()
     private var lastTime = ""
     private var needNotif = false
+    private var needExact = false
+    private val dateFmt = SimpleDateFormat("M月d日 EEEE", Locale.CHINA)
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
@@ -66,6 +70,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = C.BG
         window.navigationBarColor = C.BG
+        window.setBackgroundDrawable(ColorDrawable(C.BG))
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
@@ -73,7 +78,6 @@ class MainActivity : Activity() {
         Scheduler.rescheduleAll(this)
 
         val root = FrameLayout(this)
-        root.setBackgroundColor(C.BG)
         val scroll = ScrollView(this)
         scroll.isVerticalScrollBarEnabled = false
         scroll.overScrollMode = View.OVER_SCROLL_NEVER
@@ -133,6 +137,7 @@ class MainActivity : Activity() {
         }
 
         setContentView(root)
+        preferHighRefresh()
         renderList(true)
         updateClock()
         updateNext()
@@ -145,12 +150,12 @@ class MainActivity : Activity() {
             v.alpha = 0f
             v.translationY = dp(28).toFloat()
             v.animate().alpha(1f).translationY(0f).setStartDelay(80L * i).setDuration(700)
-                .setInterpolator(DecelerateInterpolator(2.5f)).start()
+                .setInterpolator(DecelerateInterpolator(2.5f)).withLayer().start()
         }
         fab.scaleX = 0f
         fab.scaleY = 0f
         fab.animate().scaleX(1f).scaleY(1f).setStartDelay(350).setDuration(700)
-            .setInterpolator(OvershootInterpolator(2.4f)).start()
+            .setInterpolator(OvershootInterpolator(2.4f)).withLayer().start()
     }
 
     override fun onResume() {
@@ -171,12 +176,14 @@ class MainActivity : Activity() {
     private fun updateBanner() {
         val nm = getSystemService(NotificationManager::class.java)
         needNotif = !nm.areNotificationsEnabled()
+        needExact = !getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
         val fullOff = Build.VERSION.SDK_INT >= 34 && !nm.canUseFullScreenIntent()
-        if (!needNotif && !fullOff) {
+        if (!needNotif && !needExact && !fullOff) {
             banner.visibility = View.GONE
             return
         }
         banner.text = if (needNotif) "通知权限未开启，闹钟界面无法弹出。点此去开启 ›"
+        else if (needExact) "未允许「闹钟和提醒」，闹钟无法准时响。点此去开启 ›"
         else "未开启「全屏提醒」，锁屏时闹钟界面可能不弹出。点此去开启 ›"
         banner.visibility = View.VISIBLE
     }
@@ -184,6 +191,8 @@ class MainActivity : Activity() {
     private fun openSettings() {
         val i = if (needNotif) {
             Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        } else if (needExact) {
+            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))
         } else {
             Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName"))
         }
@@ -198,7 +207,8 @@ class MainActivity : Activity() {
     private fun updateClock() {
         val c = Calendar.getInstance()
         val t = String.format(Locale.US, "%02d:%02d", c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))
-        dateView.text = SimpleDateFormat("M月d日 EEEE", Locale.CHINA).format(c.time)
+        val d = dateFmt.format(c.time)
+        if (dateView.text.toString() != d) dateView.text = d
         setTime(t)
     }
 
@@ -217,27 +227,31 @@ class MainActivity : Activity() {
             return
         }
         timeView.animate().translationY(-dp(24).toFloat()).alpha(0f).setStartDelay(0).setDuration(160)
-            .setInterpolator(AccelerateInterpolator(1.5f))
+            .setInterpolator(AccelerateInterpolator(1.5f)).withLayer()
             .withEndAction {
                 timeView.text = styled(lastTime)
                 timeView.translationY = dp(24).toFloat()
                 timeView.animate().translationY(0f).alpha(1f).setStartDelay(0).setDuration(520)
-                    .setInterpolator(OvershootInterpolator(1.2f)).start()
+                    .setInterpolator(OvershootInterpolator(1.2f)).withLayer().start()
             }.start()
+    }
+
+    private fun setNext(t: String) {
+        if (nextView.text.toString() != t) nextView.text = t
     }
 
     private fun updateNext() {
         var best = Long.MAX_VALUE
         for (a in alarms) if (a.enabled) best = minOf(best, Scheduler.nextTime(a.hour, a.minute))
         if (best == Long.MAX_VALUE) {
-            nextView.text = "没有开启的闹钟"
+            setNext("没有开启的闹钟")
             return
         }
         val mins = (best - System.currentTimeMillis()) / 60000L
         val h = mins / 60L
         val m = mins % 60L
         val hs = if (h > 0L) "$h 小时 " else ""
-        nextView.text = "下次响铃 · $hs$m 分钟后"
+        setNext("下次响铃 · $hs$m 分钟后")
     }
 
     private fun commit(a: Alarm?) {
@@ -274,7 +288,7 @@ class MainActivity : Activity() {
                 row.alpha = 0f
                 row.translationY = dp(36).toFloat()
                 row.animate().alpha(1f).translationY(0f).setStartDelay(70L * i).setDuration(560)
-                    .setInterpolator(DecelerateInterpolator(2.5f)).start()
+                    .setInterpolator(DecelerateInterpolator(2.5f)).withLayer().start()
             }
         }
     }

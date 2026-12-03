@@ -5,6 +5,7 @@ import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
@@ -82,9 +83,9 @@ class AlarmActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.statusBarColor = C.BG
         window.navigationBarColor = C.BG
+        window.setBackgroundDrawable(ColorDrawable(C.BG))
 
         val root = FrameLayout(this)
-        root.setBackgroundColor(C.BG)
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         col.gravity = Gravity.CENTER_HORIZONTAL
@@ -126,6 +127,7 @@ class AlarmActivity : Activity() {
         og.setColor(C.ACCENT)
         checkBtn.background = og
         checkBtn.setOnClickListener { onCheckTap() }
+        checkBtn.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         checkBox.addView(checkBtn, lp(dp(200), dp(200)))
         countdown = tv(14f, C.MUTED, "sans-serif")
         checkSub = tv(13f, C.MUTED, "sans-serif")
@@ -169,6 +171,7 @@ class AlarmActivity : Activity() {
         root.addView(forceView, fp)
 
         setContentView(root)
+        preferHighRefresh()
     }
 
     override fun onStart() {

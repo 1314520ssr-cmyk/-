@@ -2,6 +2,7 @@ package com.wakeup.alarm
 
 import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
+import android.app.Activity
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -136,5 +137,15 @@ class PlusView(ctx: Context) : View(ctx) {
         val a = w * 0.18f
         canvas.drawLine(cx - a, cy, cx + a, cy, p)
         canvas.drawLine(cx, cy - a, cx, cy + a, p)
+    }
+}
+
+fun Activity.preferHighRefresh() {
+    try {
+        val hz = display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: return
+        val a = window.attributes
+        a.preferredRefreshRate = hz
+        window.attributes = a
+    } catch (e: Exception) {
     }
 }
