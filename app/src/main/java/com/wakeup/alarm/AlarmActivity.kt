@@ -1,10 +1,8 @@
 package com.wakeup.alarm
 
-import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Intent
-import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -15,35 +13,31 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.view.animation.AccelerateDecelerateInterpolator
-import android.view.animation.AccelerateInterpolator
-import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
+import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.Calendar
-import java.util.Locale
-import kotlin.random.Random
 
 class AlarmActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var tvTitle: TextView
-    private lateinit var clock: TextView
+    private lateinit var periodView: TextView
+    private lateinit var clock: ClockText
     private lateinit var ringBox: LinearLayout
     private lateinit var checkBox: LinearLayout
     private lateinit var doneBox: LinearLayout
     private lateinit var doneTitle: TextView
     private lateinit var doneSub: TextView
-    private lateinit var closeBtn: TextView
     private lateinit var tipView: TextView
     private lateinit var countdown: TextView
     private lateinit var checkSub: TextView
-    private lateinit var checkBtn: TextView
-    private lateinit var forceView: TextView
+    private lateinit var ringBtn: RingButton
+    private lateinit var forceBox: LinearLayout
+    private lateinit var forceBar: View
     private var closing = false
     private var lastPhase = -1
-    private var pulse: ValueAnimator? = null
+    private var breathe: ValueAnimator? = null
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
@@ -52,23 +46,17 @@ class AlarmActivity : Activity() {
     private val tickR = object : Runnable {
         override fun run() {
             val c = Calendar.getInstance()
-            clock.text = String.format(Locale.US, "%02d:%02d", c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))
+            val h24 = Fmt.is24(this@AlarmActivity)
+            val h = c.get(Calendar.HOUR_OF_DAY)
+            val per = if (h24) " " else Fmt.period(h)
+            if (periodView.text.toString() != per) periodView.text = per
+            clock.setText(Fmt.time(h, c.get(Calendar.MINUTE), h24), true)
             if (AlarmState.phase == AlarmState.PHASE_CHECK && !closing) {
                 val s = maxOf(0L, (AlarmState.checkDeadline - System.currentTimeMillis()) / 1000L)
                 countdown.text = "$s 秒内点击，否则闹钟会继续响"
             }
             handler.postDelayed(this, 300L)
         }
-    }
-
-    private fun tv(size: Float, color: Int, family: String): TextView {
-        val t = TextView(this)
-        t.textSize = size
-        t.setTextColor(color)
-        t.typeface = Typeface.create(family, Typeface.NORMAL)
-        t.gravity = Gravity.CENTER
-        t.includeFontPadding = false
-        return t
     }
 
     private fun lp(w: Int, h: Int, top: Int = 0): LinearLayout.LayoutParams {
@@ -90,48 +78,50 @@ class AlarmActivity : Activity() {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         col.gravity = Gravity.CENTER_HORIZONTAL
-        col.setPadding(dp(24), dp(56), dp(24), dp(96))
+        col.setPadding(dp(28), dp(64), dp(28), dp(104))
 
-        tvTitle = tv(26f, C.ACCENT, "sans-serif-medium")
-        clock = tv(76f, C.TEXT, "sans-serif-thin")
+        tvTitle = tv("", 14f, C.MUTED, "sans-serif-medium")
+        tvTitle.letterSpacing = 0.12f
+        periodView = tv(" ", 15f, C.MUTED)
+        clock = ClockText(this, 104f)
         col.addView(tvTitle, lp(WRAP, WRAP))
-        col.addView(clock, lp(WRAP, WRAP, 10))
+        col.addView(periodView, lp(WRAP, WRAP, 40))
+        col.addView(clock, lp(WRAP, WRAP, 2))
 
         val stage = FrameLayout(this)
         col.addView(stage, LinearLayout.LayoutParams(MATCH, 0, 1f))
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
 
-        // ring: simple close
+        // ring: one outlined pill
         ringBox = LinearLayout(this)
         ringBox.orientation = LinearLayout.VERTICAL
         ringBox.gravity = Gravity.CENTER_HORIZONTAL
         ringBox.visibility = View.GONE
-        closeBtn = tv(24f, C.TEXT, "sans-serif-medium")
-        closeBtn.text = "关闭闹钟"
-        closeBtn.background = roundBg(C.SURFACE, dp(40).toFloat())
-        closeBtn.pressable { completeRing() }
-        ringBox.addView(closeBtn, lp(dp(240), dp(80)))
-        tipView = tv(13f, C.MUTED, "sans-serif")
+        val closeBtn = tv("关闭闹钟", 16f, C.TEXT, "sans-serif-medium")
+        closeBtn.gravity = Gravity.CENTER
+        val cg = GradientDrawable()
+        cg.cornerRadius = dp(30).toFloat()
+        cg.setColor(0)
+        cg.setStroke(dp(1), C.TEXT)
+        closeBtn.background = cg
+        closeBtn.pressable(0.97f) { completeRing() }
+        ringBox.addView(closeBtn, lp(dp(220), dp(60)))
+        tipView = tv("", 13f, C.MUTED)
         ringBox.addView(tipView, lp(WRAP, WRAP, 24))
         stage.addView(ringBox, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER))
 
-        // check: tap to confirm
+        // check: ring button with countdown arc
         checkBox = LinearLayout(this)
         checkBox.orientation = LinearLayout.VERTICAL
         checkBox.gravity = Gravity.CENTER_HORIZONTAL
         checkBox.visibility = View.GONE
-        checkBtn = tv(32f, C.BG, "sans-serif-medium")
-        checkBtn.text = "我醒了"
-        val og = GradientDrawable()
-        og.shape = GradientDrawable.OVAL
-        og.setColor(C.ACCENT)
-        checkBtn.background = og
-        checkBtn.setOnClickListener { onCheckTap() }
-        checkBtn.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-        checkBox.addView(checkBtn, lp(dp(200), dp(200)))
-        countdown = tv(14f, C.MUTED, "sans-serif")
-        checkSub = tv(13f, C.MUTED, "sans-serif")
-        checkBox.addView(countdown, lp(WRAP, WRAP, 40))
+        ringBtn = RingButton(this)
+        ringBtn.text = "我醒了"
+        ringBtn.pressable(0.96f) { onCheckTap() }
+        checkBox.addView(ringBtn, lp(WRAP, WRAP))
+        countdown = tv("", 13f, C.MUTED)
+        checkSub = tv("", 12f, C.MUTED)
+        checkBox.addView(countdown, lp(WRAP, WRAP, 32))
         checkBox.addView(checkSub, lp(WRAP, WRAP, 8))
         stage.addView(checkBox, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER))
 
@@ -140,35 +130,47 @@ class AlarmActivity : Activity() {
         doneBox.orientation = LinearLayout.VERTICAL
         doneBox.gravity = Gravity.CENTER_HORIZONTAL
         doneBox.visibility = View.GONE
-        doneTitle = tv(34f, C.TEXT, "sans-serif-light")
-        doneSub = tv(15f, C.MUTED, "sans-serif")
+        doneTitle = tv("", 28f, C.TEXT, "sans-serif-light")
+        doneSub = tv("", 14f, C.MUTED)
         doneBox.addView(doneTitle, lp(WRAP, WRAP))
         doneBox.addView(doneSub, lp(WRAP, WRAP, 14))
         stage.addView(doneBox, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER))
 
-        // force stop (long press)
-        forceView = tv(13f, C.MUTED, "sans-serif")
-        forceView.text = "强制关闭 · 长按 3 秒"
-        forceView.alpha = 0.45f
-        forceView.setPadding(dp(24), dp(16), dp(24), dp(16))
-        forceView.setOnTouchListener { v, e ->
+        // force stop: long press with a thin progress line
+        forceBox = LinearLayout(this)
+        forceBox.orientation = LinearLayout.VERTICAL
+        forceBox.gravity = Gravity.CENTER_HORIZONTAL
+        forceBox.setPadding(dp(32), dp(16), dp(32), dp(16))
+        val forceText = tv("长按 3 秒强制关闭", 12f, C.MUTED)
+        forceBox.addView(forceText, lp(WRAP, WRAP))
+        val track = FrameLayout(this)
+        val trackLine = View(this)
+        trackLine.setBackgroundColor(C.LINE)
+        forceBar = View(this)
+        forceBar.setBackgroundColor(C.TEXT)
+        forceBar.pivotX = 0f
+        forceBar.scaleX = 0f
+        track.addView(trackLine, FrameLayout.LayoutParams(MATCH, MATCH))
+        track.addView(forceBar, FrameLayout.LayoutParams(MATCH, MATCH))
+        forceBox.addView(track, lp(dp(120), hair(), 10))
+        forceBox.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     handler.postDelayed(forceRun, 3000L)
-                    v.animate().scaleX(1.25f).scaleY(1.25f).alpha(1f).setStartDelay(0).setDuration(3000)
-                        .setInterpolator(AccelerateInterpolator(2f)).start()
+                    forceBar.animate().scaleX(1f).setStartDelay(0).setDuration(3000)
+                        .setInterpolator(LinearInterpolator()).start()
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     handler.removeCallbacks(forceRun)
-                    v.animate().scaleX(1f).scaleY(1f).alpha(0.45f).setStartDelay(0).setDuration(420)
-                        .setInterpolator(OvershootInterpolator(2f)).start()
+                    forceBar.animate().scaleX(0f).setStartDelay(0).setDuration(300)
+                        .setInterpolator(Ease.OUT).start()
                 }
             }
             true
         }
         val fp = FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-        fp.bottomMargin = dp(28)
-        root.addView(forceView, fp)
+        fp.bottomMargin = dp(24)
+        root.addView(forceBox, fp)
 
         setContentView(root)
         preferHighRefresh()
@@ -190,7 +192,8 @@ class AlarmActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        pulse?.cancel()
+        breathe?.cancel()
+        ringBtn.stop()
         super.onDestroy()
     }
 
@@ -223,40 +226,48 @@ class AlarmActivity : Activity() {
     }
 
     private fun swap(show: View, hide: View) {
-        hide.animate().alpha(0f).translationY(-dp(20).toFloat()).setStartDelay(0).setDuration(220)
-            .setInterpolator(AccelerateInterpolator())
+        hide.animate().alpha(0f).translationY(-dp(12).toFloat()).setStartDelay(0).setDuration(260)
+            .setInterpolator(Ease.IN_OUT)
             .withEndAction { if (hide.alpha == 0f) hide.visibility = View.GONE }.start()
         show.visibility = View.VISIBLE
         show.alpha = 0f
-        show.translationY = dp(30).toFloat()
-        show.animate().alpha(1f).translationY(0f).setStartDelay(120).setDuration(520)
-            .setInterpolator(DecelerateInterpolator(2.2f)).start()
+        show.translationY = dp(16).toFloat()
+        show.animate().alpha(1f).translationY(0f).setStartDelay(140).setDuration(560)
+            .setInterpolator(Ease.OUT).withLayer().start()
+    }
+
+    private fun startBreathing() {
+        breathe?.cancel()
+        val a = ValueAnimator.ofFloat(1f, 0.78f)
+        a.duration = 2400
+        a.repeatMode = ValueAnimator.REVERSE
+        a.repeatCount = ValueAnimator.INFINITE
+        a.interpolator = Ease.IN_OUT
+        a.addUpdateListener { clock.alpha = it.animatedValue as Float }
+        a.start()
+        breathe = a
+    }
+
+    private fun stopBreathing() {
+        breathe?.cancel()
+        clock.animate().alpha(1f).setStartDelay(0).setDuration(300).setInterpolator(Ease.OUT).start()
     }
 
     private fun showRing() {
-        pulse?.cancel()
-        tvTitle.text = if (AlarmState.label.isBlank()) "起床啦" else AlarmState.label
+        ringBtn.stop()
+        tvTitle.text = if (AlarmState.label.isBlank()) "闹钟" else AlarmState.label
         tipView.text = if (AlarmState.totalChecks > 0) "关闭后过几分钟会再确认你是否起床" else ""
         swap(ringBox, checkBox)
+        startBreathing()
     }
 
     private fun showCheck() {
-        tvTitle.text = "还醒着吗？"
+        stopBreathing()
+        tvTitle.text = "还醒着吗"
         checkSub.text = "确认 " + (AlarmState.checkIndex + 1) + " / " + AlarmState.totalChecks
         swap(checkBox, ringBox)
-        pulse?.cancel()
-        val a = ValueAnimator.ofFloat(1f, 1.07f)
-        a.duration = 900
-        a.repeatMode = ValueAnimator.REVERSE
-        a.repeatCount = ValueAnimator.INFINITE
-        a.interpolator = AccelerateDecelerateInterpolator()
-        a.addUpdateListener {
-            val s = it.animatedValue as Float
-            checkBtn.scaleX = s
-            checkBtn.scaleY = s
-        }
-        a.start()
-        pulse = a
+        val remain = maxOf(1L, AlarmState.checkDeadline - System.currentTimeMillis())
+        ringBtn.countdown(minOf(1f, remain.toFloat() / AlarmService.CHECK_WINDOW_MS.toFloat()), remain)
     }
 
     private fun completeRing() {
@@ -264,9 +275,9 @@ class AlarmActivity : Activity() {
         closing = true
         startService(Intent(this, AlarmService::class.java).setAction(AlarmService.ACT_RING_DONE))
         val mins = AlarmService.CHECK_DELAY_MS / 60000L
-        if (AlarmState.totalChecks > 0) showDone("起床成功", "$mins 分钟后我会再确认一次，别又睡着了。")
-        else showDone("起床成功", "今天也要加油。")
-        handler.postDelayed({ finish() }, 2600L)
+        if (AlarmState.totalChecks > 0) showDone("起床成功", "$mins 分钟后会再确认一次，别又睡着了")
+        else showDone("起床成功", "今天也要加油")
+        handler.postDelayed({ finish() }, 2400L)
     }
 
     private fun onCheckTap() {
@@ -274,21 +285,22 @@ class AlarmActivity : Activity() {
         val more = AlarmState.checkIndex + 1 < AlarmState.totalChecks
         closing = true
         startService(Intent(this, AlarmService::class.java).setAction(AlarmService.ACT_CHECK_DONE))
-        if (more) showDone("收到", "还会再确认一次。") else showDone("今天也要加油", "闹钟已全部结束。")
-        handler.postDelayed({ finish() }, 2200L)
+        if (more) showDone("收到", "还会再确认一次") else showDone("今天也要加油", "闹钟已全部结束")
+        handler.postDelayed({ finish() }, 2000L)
     }
 
     private fun forceStop() {
         closing = true
         startService(Intent(this, AlarmService::class.java).setAction(AlarmService.ACT_FORCE))
-        showDone("已强制关闭", "今天也要加油。")
-        handler.postDelayed({ finish() }, 1600L)
+        showDone("已关闭", "今天也要加油")
+        handler.postDelayed({ finish() }, 1500L)
     }
 
     private fun showDone(t: String, s: String) {
-        pulse?.cancel()
-        for (v in listOf<View>(ringBox, checkBox, forceView)) {
-            v.animate().alpha(0f).setStartDelay(0).setDuration(200)
+        breathe?.cancel()
+        ringBtn.stop()
+        for (v in listOf<View>(ringBox, checkBox, forceBox)) {
+            v.animate().alpha(0f).setStartDelay(0).setDuration(240).setInterpolator(Ease.IN_OUT)
                 .withEndAction { v.visibility = View.GONE }.start()
         }
         tvTitle.text = ""
@@ -296,9 +308,8 @@ class AlarmActivity : Activity() {
         doneSub.text = s
         doneBox.visibility = View.VISIBLE
         doneBox.alpha = 0f
-        doneBox.scaleX = 0.85f
-        doneBox.scaleY = 0.85f
-        doneBox.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(150).setDuration(600)
-            .setInterpolator(OvershootInterpolator(1.4f)).start()
+        doneBox.translationY = dp(12).toFloat()
+        doneBox.animate().alpha(1f).translationY(0f).setStartDelay(200).setDuration(640)
+            .setInterpolator(Ease.OUT).start()
     }
 }

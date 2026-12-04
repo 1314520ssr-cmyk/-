@@ -1,6 +1,8 @@
 package com.wakeup.alarm
 
 import android.Manifest
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.app.Activity
@@ -11,7 +13,6 @@ import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -21,15 +22,12 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.text.InputFilter
-import android.text.SpannableString
-import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -40,17 +38,17 @@ import java.util.Calendar
 import java.util.Locale
 
 class MainActivity : Activity() {
-    private lateinit var timeView: TextView
+    private lateinit var clock: ClockText
     private lateinit var periodView: TextView
     private lateinit var dateView: TextView
     private lateinit var nextView: TextView
     private lateinit var banner: TextView
     private lateinit var formatBtn: TextView
+    private lateinit var headRow: LinearLayout
     private lateinit var listBox: LinearLayout
-    private lateinit var fab: PlusView
     private val handler = Handler(Looper.getMainLooper())
+    private val rows = HashMap<Int, View>()
     private var alarms: MutableList<Alarm> = mutableListOf()
-    private var lastTime = ""
     private var needNotif = false
     private var needExact = false
     private val dateFmt = SimpleDateFormat("M月d日 EEEE", Locale.CHINA)
@@ -72,14 +70,6 @@ class MainActivity : Activity() {
         return p
     }
 
-    private fun label(text: String, size: Float, color: Int): TextView {
-        val t = TextView(this)
-        t.text = text
-        t.textSize = size
-        t.setTextColor(color)
-        return t
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = C.BG
@@ -97,88 +87,80 @@ class MainActivity : Activity() {
         scroll.overScrollMode = View.OVER_SCROLL_NEVER
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(dp(24), dp(56), dp(24), dp(160))
+        col.setPadding(dp(28), dp(8), dp(28), dp(64))
 
-        periodView = label("", 22f, C.MUTED)
-        periodView.setPadding(0, 0, dp(10), dp(14))
-        timeView = TextView(this)
-        timeView.textSize = 88f
-        timeView.typeface = Typeface.create("sans-serif-thin", Typeface.NORMAL)
-        timeView.setTextColor(C.TEXT)
-        timeView.includeFontPadding = false
-        val timeRow = LinearLayout(this)
-        timeRow.orientation = LinearLayout.HORIZONTAL
-        timeRow.gravity = Gravity.BOTTOM
-        timeRow.addView(periodView, LinearLayout.LayoutParams(WRAP, WRAP))
-        timeRow.addView(timeView, LinearLayout.LayoutParams(WRAP, WRAP))
+        // top bar: 12/24h switch
+        val top = LinearLayout(this)
+        top.orientation = LinearLayout.HORIZONTAL
+        top.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        formatBtn = tv("", 13f, C.MUTED, "sans-serif-medium")
+        formatBtn.letterSpacing = 0.08f
+        formatBtn.setPadding(dp(12), dp(14), dp(0), dp(14))
+        top.addView(formatBtn, LinearLayout.LayoutParams(WRAP, WRAP))
+        col.addView(top, lp(MATCH, WRAP))
 
-        dateView = label("", 16f, C.MUTED)
-        nextView = label("", 14f, C.ACCENT)
+        // hero
+        periodView = tv(" ", 15f, C.MUTED)
+        col.addView(periodView, lp(WRAP, WRAP, 24))
+        clock = ClockText(this, 104f)
+        col.addView(clock, lp(WRAP, WRAP, 2))
+        dateView = tv("", 15f, C.MUTED)
+        col.addView(dateView, lp(WRAP, WRAP, 10))
+        nextView = tv("", 15f, C.ACCENT)
+        col.addView(nextView, lp(WRAP, WRAP, 8))
 
-        banner = label("", 13f, C.ACCENT)
-        banner.background = roundBg(C.SURFACE, dp(20).toFloat())
-        banner.setPadding(dp(18), dp(14), dp(18), dp(14))
+        banner = tv("", 13f, C.ACCENT)
+        banner.setPadding(0, dp(10), 0, dp(10))
         banner.visibility = View.GONE
         banner.pressable { openSettings() }
+        col.addView(banner, lp(WRAP, WRAP, 16))
 
-        listBox = LinearLayout(this)
-        listBox.orientation = LinearLayout.VERTICAL
-
-        col.addView(timeRow, lp(WRAP, WRAP))
-        col.addView(dateView, lp(WRAP, WRAP, 6))
-        col.addView(nextView, lp(WRAP, WRAP, 14))
-        col.addView(banner, lp(MATCH, WRAP, 24))
-        col.addView(listBox, lp(MATCH, WRAP, 32))
-        scroll.addView(col, ViewGroup.LayoutParams(MATCH, WRAP))
-        root.addView(scroll, FrameLayout.LayoutParams(MATCH, MATCH))
-
-        formatBtn = label("", 12f, C.MUTED)
-        formatBtn.background = roundBg(C.SURFACE, dp(16).toFloat())
-        formatBtn.setPadding(dp(14), dp(8), dp(14), dp(8))
-        formatBtn.text = if (Fmt.is24(this)) "24小时制" else "12小时制"
-        val bp = FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END)
-        bp.topMargin = dp(14)
-        bp.rightMargin = dp(20)
-        root.addView(formatBtn, bp)
-        formatBtn.pressable {
-            Fmt.set24(this, !Fmt.is24(this))
-            formatBtn.text = if (Fmt.is24(this)) "24小时制" else "12小时制"
-            updateClock()
-            renderList(false)
-        }
-
-        fab = PlusView(this)
-        val fp = FrameLayout.LayoutParams(dp(68), dp(68), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-        fp.bottomMargin = dp(40)
-        root.addView(fab, fp)
-        fab.pressable { v ->
+        // section header
+        headRow = LinearLayout(this)
+        headRow.orientation = LinearLayout.HORIZONTAL
+        headRow.gravity = Gravity.CENTER_VERTICAL
+        val title = tv("闹钟", 13f, C.MUTED, "sans-serif-medium")
+        title.letterSpacing = 0.12f
+        val plus = PlusView(this)
+        headRow.addView(title, LinearLayout.LayoutParams(0, WRAP, 1f))
+        headRow.addView(plus, LinearLayout.LayoutParams(dp(44), dp(44)))
+        plus.pressable(0.9f) { v ->
             val r = ObjectAnimator.ofFloat(v, View.ROTATION, v.rotation, v.rotation + 90f)
-            r.duration = 560
-            r.interpolator = OvershootInterpolator(2.2f)
+            r.duration = 480
+            r.interpolator = Ease.OUT
             r.start()
             openEditor(null)
         }
+        col.addView(headRow, lp(MATCH, WRAP, 44))
+        col.addView(hairline(), lp(MATCH, hair()))
 
+        listBox = LinearLayout(this)
+        listBox.orientation = LinearLayout.VERTICAL
+        col.addView(listBox, lp(MATCH, WRAP))
+
+        scroll.addView(col, ViewGroup.LayoutParams(MATCH, WRAP))
+        root.addView(scroll, FrameLayout.LayoutParams(MATCH, MATCH))
         setContentView(root)
         preferHighRefresh()
-        renderList(true)
+
+        formatBtn.text = if (Fmt.is24(this)) "24 小时" else "12 小时"
+        formatBtn.pressable {
+            Fmt.set24(this, !Fmt.is24(this))
+            formatBtn.text = if (Fmt.is24(this)) "24 小时" else "12 小时"
+            updateClock()
+            renderList(-1)
+        }
+
+        renderList(-1)
         updateClock()
         updateNext()
         intro()
     }
 
     private fun intro() {
-        val hdr = listOf<View>(periodView, timeView, dateView, nextView)
-        hdr.forEachIndexed { i, v ->
-            v.alpha = 0f
-            v.translationY = dp(28).toFloat()
-            v.animate().alpha(1f).translationY(0f).setStartDelay(60L * i).setDuration(700)
-                .setInterpolator(DecelerateInterpolator(2.5f)).withLayer().start()
-        }
-        fab.scaleX = 0f
-        fab.scaleY = 0f
-        fab.animate().scaleX(1f).scaleY(1f).setStartDelay(350).setDuration(700)
-            .setInterpolator(OvershootInterpolator(2.4f)).withLayer().start()
+        val items = listOf<View>(periodView, clock, dateView, nextView, headRow)
+        items.forEachIndexed { i, v -> v.reveal(50L * i, 14) }
+        for (i in 0 until listBox.childCount) listBox.getChildAt(i).reveal(300L + 50L * i, 10)
     }
 
     override fun onResume() {
@@ -205,9 +187,9 @@ class MainActivity : Activity() {
             banner.visibility = View.GONE
             return
         }
-        banner.text = if (needNotif) "通知权限未开启，闹钟界面无法弹出。点此去开启 ›"
-        else if (needExact) "未允许「闹钟和提醒」，闹钟无法准时响。点此去开启 ›"
-        else "未开启「全屏提醒」，锁屏时闹钟界面可能不弹出。点此去开启 ›"
+        banner.text = if (needNotif) "通知权限未开启，闹钟界面无法弹出  ›"
+        else if (needExact) "未允许“闹钟和提醒”，闹钟无法准时响  ›"
+        else "未开启“全屏提醒”，锁屏时可能不弹出  ›"
         banner.visibility = View.VISIBLE
     }
 
@@ -229,37 +211,11 @@ class MainActivity : Activity() {
         val c = Calendar.getInstance()
         val h24 = Fmt.is24(this)
         val h = c.get(Calendar.HOUR_OF_DAY)
-        val t = Fmt.time(h, c.get(Calendar.MINUTE), h24)
         val d = dateFmt.format(c.time)
         if (dateView.text.toString() != d) dateView.text = d
-        periodView.visibility = if (h24) View.GONE else View.VISIBLE
-        periodView.text = Fmt.period(h)
-        setTime(t)
-    }
-
-    private fun styled(t: String): SpannableString {
-        val s = SpannableString(t)
-        val i = t.indexOf(':')
-        if (i >= 0) s.setSpan(ForegroundColorSpan(C.ACCENT), i, i + 1, 0)
-        return s
-    }
-
-    private fun setTime(t: String) {
-        if (t == lastTime) return
-        val first = lastTime.isEmpty()
-        lastTime = t
-        if (first) {
-            timeView.text = styled(t)
-            return
-        }
-        timeView.animate().translationY(-dp(24).toFloat()).alpha(0f).setStartDelay(0).setDuration(160)
-            .setInterpolator(AccelerateInterpolator(1.5f)).withLayer()
-            .withEndAction {
-                timeView.text = styled(lastTime)
-                timeView.translationY = dp(24).toFloat()
-                timeView.animate().translationY(0f).alpha(1f).setStartDelay(0).setDuration(520)
-                    .setInterpolator(OvershootInterpolator(1.2f)).withLayer().start()
-            }.start()
+        val per = if (h24) " " else Fmt.period(h)
+        if (periodView.text.toString() != per) periodView.text = per
+        clock.setText(Fmt.time(h, c.get(Calendar.MINUTE), h24), true)
     }
 
     private fun setNext(t: String) {
@@ -286,24 +242,21 @@ class MainActivity : Activity() {
         if (a != null) Scheduler.schedule(this, a)
     }
 
-    private fun renderList(animateIn: Boolean) {
+    private fun renderList(newId: Int) {
         listBox.removeAllViews()
+        rows.clear()
         if (alarms.isEmpty()) {
-            val e = label("点下方 + 添加第一个闹钟", 15f, C.MUTED)
+            val e = tv("还没有闹钟", 14f, C.MUTED)
             e.gravity = Gravity.CENTER
-            e.setPadding(0, dp(48), 0, 0)
+            e.setPadding(0, dp(56), 0, dp(24))
             listBox.addView(e, lp(MATCH, WRAP))
             return
         }
-        alarms.forEachIndexed { i, a ->
+        for (a in alarms) {
             val row = makeRow(a)
-            listBox.addView(row, lp(MATCH, WRAP, 0, 12))
-            if (animateIn) {
-                row.alpha = 0f
-                row.translationY = dp(36).toFloat()
-                row.animate().alpha(1f).translationY(0f).setStartDelay(70L * i).setDuration(560)
-                    .setInterpolator(DecelerateInterpolator(2.5f)).withLayer().start()
-            }
+            rows[a.id] = row
+            listBox.addView(row, lp(MATCH, WRAP))
+            if (a.id == newId) row.reveal(140L, 12)
         }
     }
 
@@ -314,58 +267,106 @@ class MainActivity : Activity() {
 
     private fun makeRow(a: Alarm): View {
         val h24 = Fmt.is24(this)
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
-        row.gravity = Gravity.CENTER_VERTICAL
-        row.background = roundBg(C.SURFACE, dp(28).toFloat())
-        row.setPadding(dp(24), dp(18), dp(22), dp(18))
+        val wrap = LinearLayout(this)
+        wrap.orientation = LinearLayout.VERTICAL
+
+        val content = LinearLayout(this)
+        content.orientation = LinearLayout.HORIZONTAL
+        content.gravity = Gravity.CENTER_VERTICAL
+        content.setPadding(0, dp(22), 0, dp(22))
 
         val left = LinearLayout(this)
         left.orientation = LinearLayout.VERTICAL
-
         val tr = LinearLayout(this)
         tr.orientation = LinearLayout.HORIZONTAL
         tr.gravity = Gravity.BOTTOM
-        val p = label(Fmt.period(a.hour), 14f, if (a.enabled) C.MUTED else C.SURFACE2)
-        p.setPadding(0, 0, dp(8), dp(7))
+        val p = tv(Fmt.period(a.hour), 13f, C.MUTED)
+        p.setPadding(0, 0, dp(8), dp(6))
         p.visibility = if (h24) View.GONE else View.VISIBLE
-        val t = TextView(this)
-        t.text = Fmt.time(a.hour, a.minute, h24)
-        t.textSize = 44f
-        t.typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
-        t.setTextColor(if (a.enabled) C.TEXT else C.MUTED)
-        t.includeFontPadding = false
+        val t = tv(Fmt.time(a.hour, a.minute, h24), 40f, if (a.enabled) C.TEXT else C.MUTED, "sans-serif-light")
         tr.addView(p, LinearLayout.LayoutParams(WRAP, WRAP))
         tr.addView(t, LinearLayout.LayoutParams(WRAP, WRAP))
-
-        val sub = label(summary(a), 13f, C.ACCENT)
-        sub.setPadding(0, dp(10), dp(12), dp(2))
-
-        left.addView(tr)
-        left.addView(sub)
+        val sub = tv(summary(a), 13f, C.MUTED)
+        left.addView(tr, lp(WRAP, WRAP))
+        left.addView(sub, lp(WRAP, WRAP, 8))
 
         val toggle = ToggleView(this)
         toggle.setOn(a.enabled, false)
+        content.addView(left, LinearLayout.LayoutParams(0, WRAP, 1f))
+        content.addView(toggle, LinearLayout.LayoutParams(WRAP, WRAP))
 
-        row.addView(left, LinearLayout.LayoutParams(0, WRAP, 1f))
-        row.addView(toggle)
-
-        row.pressable { openEditor(a) }
-        toggle.pressable {
+        content.pressable(0.985f) { openEditor(a) }
+        toggle.pressable(0.9f) {
             a.enabled = !a.enabled
             toggle.setOn(a.enabled, true)
             val from = if (a.enabled) C.MUTED else C.TEXT
             val to = if (a.enabled) C.TEXT else C.MUTED
             val va = ValueAnimator.ofArgb(from, to)
-            va.duration = 380
+            va.duration = 320
+            va.interpolator = Ease.IN_OUT
             va.addUpdateListener { t.setTextColor(it.animatedValue as Int) }
             va.start()
-            p.setTextColor(if (a.enabled) C.MUTED else C.SURFACE2)
             AlarmStore.save(this, alarms)
             Scheduler.schedule(this, a)
             updateNext()
         }
-        return row
+
+        wrap.addView(content, lp(MATCH, WRAP))
+        wrap.addView(hairline(), lp(MATCH, hair()))
+        return wrap
+    }
+
+    private fun deleteAlarm(a: Alarm) {
+        Scheduler.cancel(this, a.id)
+        alarms.remove(a)
+        AlarmStore.save(this, alarms)
+        updateNext()
+        val row = rows[a.id]
+        if (row == null) {
+            renderList(-1)
+            return
+        }
+        val h = row.height
+        val params = row.layoutParams
+        val an = ValueAnimator.ofFloat(0f, 1f)
+        an.startDelay = 200L
+        an.duration = 380L
+        an.interpolator = Ease.IN_OUT
+        an.addUpdateListener {
+            val f = it.animatedValue as Float
+            params.height = (h * (1f - f)).toInt()
+            row.layoutParams = params
+            row.alpha = 1f - f
+        }
+        an.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                renderList(-1)
+            }
+        })
+        an.start()
+    }
+
+    private fun settingRow(title: String, right: View, fill: Boolean): LinearLayout {
+        val r = LinearLayout(this)
+        r.orientation = LinearLayout.HORIZONTAL
+        r.gravity = Gravity.CENTER_VERTICAL
+        r.minimumHeight = dp(58)
+        r.addView(tv(title, 16f, C.TEXT), LinearLayout.LayoutParams(WRAP, WRAP))
+        val rp = if (fill) LinearLayout.LayoutParams(0, WRAP, 1f) else LinearLayout.LayoutParams(0, WRAP, 1f)
+        val holder = LinearLayout(this)
+        holder.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        if (fill) holder.addView(right, LinearLayout.LayoutParams(MATCH, WRAP))
+        else holder.addView(right, LinearLayout.LayoutParams(WRAP, WRAP))
+        r.addView(holder, rp)
+        return r
+    }
+
+    private fun chipBg(): GradientDrawable {
+        val g = GradientDrawable()
+        g.cornerRadius = dp(20).toFloat()
+        g.setColor(C.SURFACE)
+        g.setStroke(dp(1), C.FAINT)
+        return g
     }
 
     private fun openEditor(src: Alarm?) {
@@ -383,7 +384,7 @@ class MainActivity : Activity() {
             w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             w.setLayout(MATCH, WRAP)
             w.setGravity(Gravity.BOTTOM)
-            w.setDimAmount(0.6f)
+            w.setDimAmount(0.55f)
             w.setWindowAnimations(0)
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
@@ -392,41 +393,43 @@ class MainActivity : Activity() {
         val sv = ScrollView(this)
         val bg = GradientDrawable()
         bg.setColor(C.SURFACE)
-        val r = dp(32).toFloat()
-        bg.cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        val rad = dp(28).toFloat()
+        bg.cornerRadii = floatArrayOf(rad, rad, rad, rad, 0f, 0f, 0f, 0f)
         sv.background = bg
         sv.isVerticalScrollBarEnabled = false
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
-        box.setPadding(dp(24), dp(28), dp(24), dp(28))
+        box.setPadding(dp(28), dp(14), dp(28), dp(32))
         sv.addView(box, ViewGroup.LayoutParams(MATCH, WRAP))
 
         fun close() {
-            sv.animate().translationY(dp(700).toFloat()).setStartDelay(0).setDuration(320)
-                .setInterpolator(AccelerateInterpolator(2f)).withLayer()
+            sv.animate().translationY(dp(720).toFloat()).setStartDelay(0).setDuration(340)
+                .setInterpolator(Ease.IN).withLayer()
                 .withEndAction { dlg.dismiss() }.start()
         }
 
+        // handle
+        val handleLp = LinearLayout.LayoutParams(dp(36), dp(4))
+        handleLp.gravity = Gravity.CENTER_HORIZONTAL
+        val handle = View(this)
+        handle.background = roundBg(C.FAINT, dp(2).toFloat())
+        box.addView(handle, handleLp)
+
         // time
-        val periodTv = label("", 18f, C.MUTED)
-        periodTv.setPadding(0, 0, dp(10), dp(10))
-        val timeTv = TextView(this)
-        timeTv.textSize = 60f
-        timeTv.typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
-        timeTv.setTextColor(C.TEXT)
-        timeTv.includeFontPadding = false
-        val timeRow = LinearLayout(this)
-        timeRow.orientation = LinearLayout.HORIZONTAL
-        timeRow.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        timeRow.addView(periodTv, LinearLayout.LayoutParams(WRAP, WRAP))
-        timeRow.addView(timeTv, LinearLayout.LayoutParams(WRAP, WRAP))
+        val periodTv = tv(" ", 13f, C.MUTED)
+        val timeTv = tv("", 64f, C.TEXT, "sans-serif-thin")
+        val tbox = LinearLayout(this)
+        tbox.orientation = LinearLayout.VERTICAL
+        tbox.gravity = Gravity.CENTER_HORIZONTAL
+        tbox.addView(periodTv, lp(WRAP, WRAP))
+        tbox.addView(timeTv, lp(WRAP, WRAP, 6))
+        tbox.addView(tv("点按时间修改", 12f, C.MUTED), lp(WRAP, WRAP, 10))
         fun refreshTime() {
-            periodTv.visibility = if (h24) View.GONE else View.VISIBLE
-            periodTv.text = Fmt.period(hour)
+            periodTv.text = if (h24) " " else Fmt.period(hour)
             timeTv.text = Fmt.time(hour, minute, h24)
         }
         refreshTime()
-        timeRow.pressable {
+        tbox.pressable(0.98f) {
             val tp = TimePickerDialog(
                 this, android.R.style.Theme_DeviceDefault_Dialog_Alert,
                 TimePickerDialog.OnTimeSetListener { _, hh, mm ->
@@ -438,147 +441,108 @@ class MainActivity : Activity() {
             )
             tp.show()
         }
-        box.addView(timeRow, lp(MATCH, WRAP))
-        val hint = label("点击时间可修改", 12f, C.MUTED)
-        hint.gravity = Gravity.CENTER
-        box.addView(hint, lp(MATCH, WRAP, 6))
+        box.addView(tbox, lp(MATCH, WRAP, 24, 18))
+        box.addView(hairline(), lp(MATCH, hair()))
 
         // label
         val et = EditText(this)
         et.setText(src?.label ?: "")
-        et.hint = "标签（可选，如：上班）"
-        et.setHintTextColor(C.MUTED)
+        et.hint = "无"
+        et.setHintTextColor(C.FAINT)
         et.setTextColor(C.TEXT)
         et.textSize = 16f
+        et.gravity = Gravity.END or Gravity.CENTER_VERTICAL
         et.setSingleLine(true)
         et.filters = arrayOf<InputFilter>(InputFilter.LengthFilter(12))
-        et.background = roundBg(C.SURFACE2, dp(16).toFloat())
-        et.setPadding(dp(16), dp(14), dp(16), dp(14))
-        box.addView(et, lp(MATCH, WRAP, 22))
+        et.background = null
+        et.setPadding(0, dp(8), 0, dp(8))
+        box.addView(settingRow("标签", et, true), lp(MATCH, WRAP))
+        box.addView(hairline(), lp(MATCH, hair()))
 
         // repeat
-        box.addView(label("重复", 13f, C.MUTED), lp(WRAP, WRAP, 24))
+        val daysTv = tv(Fmt.daysText(days), 14f, C.MUTED)
+        box.addView(settingRow("重复", daysTv, false), lp(MATCH, WRAP))
         val dayNames = arrayOf("一", "二", "三", "四", "五", "六", "日")
         val dayViews = ArrayList<TextView>()
         val dayRow = LinearLayout(this)
         dayRow.orientation = LinearLayout.HORIZONTAL
-        fun styleDay(v: TextView, on: Boolean, animate: Boolean) {
-            v.setTextColor(if (on) C.BG else C.TEXT)
-            if (animate) tint(v, if (on) C.ACCENT else C.SURFACE2, if (on) C.SURFACE2 else C.ACCENT)
-            else (v.background as GradientDrawable).setColor(if (on) C.ACCENT else C.SURFACE2)
+        fun syncDays(animate: Boolean) {
+            for (k in 0 until 7) styleChip(dayViews[k], ((days shr k) and 1) == 1, animate)
+            daysTv.text = Fmt.daysText(days)
         }
         for (i in 0 until 7) {
-            val v = label(dayNames[i], 15f, C.TEXT)
+            val v = tv(dayNames[i], 14f, C.MUTED)
             v.gravity = Gravity.CENTER
-            v.background = roundBg(C.SURFACE2, dp(20).toFloat())
-            styleDay(v, ((days shr i) and 1) == 1, false)
+            v.background = chipBg()
             dayViews.add(v)
-            v.pressable {
+            styleChip(v, ((days shr i) and 1) == 1, false)
+            v.pressable(0.92f) {
                 days = days xor (1 shl i)
-                styleDay(v, ((days shr i) and 1) == 1, true)
+                syncDays(true)
             }
             val cell = FrameLayout(this)
             cell.addView(v, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
             dayRow.addView(cell, LinearLayout.LayoutParams(0, dp(44), 1f))
         }
-        box.addView(dayRow, lp(MATCH, WRAP, 10))
+        box.addView(dayRow, lp(MATCH, WRAP, 2))
 
         val presets = LinearLayout(this)
         presets.orientation = LinearLayout.HORIZONTAL
         val presetNames = arrayOf("仅一次", "每天", "工作日")
         val presetValues = intArrayOf(0, 127, 31)
         for (i in 0 until 3) {
-            val pv = label(presetNames[i], 13f, C.ACCENT)
-            pv.gravity = Gravity.CENTER
-            pv.background = roundBg(C.SURFACE2, dp(16).toFloat())
-            pv.setPadding(dp(16), dp(9), dp(16), dp(9))
+            val pv = tv(presetNames[i], 13f, C.ACCENT)
+            pv.setPadding(0, dp(10), dp(24), dp(10))
             pv.pressable {
                 days = presetValues[i]
-                for (k in 0 until 7) styleDay(dayViews[k], ((days shr k) and 1) == 1, true)
+                syncDays(true)
             }
-            val lpp = LinearLayout.LayoutParams(WRAP, WRAP)
-            lpp.rightMargin = dp(10)
-            presets.addView(pv, lpp)
+            presets.addView(pv, LinearLayout.LayoutParams(WRAP, WRAP))
         }
-        box.addView(presets, lp(WRAP, WRAP, 12))
+        box.addView(presets, lp(WRAP, WRAP, 6, 8))
+        box.addView(hairline(), lp(MATCH, hair()))
 
         // vibrate
-        val vibRow = LinearLayout(this)
-        vibRow.orientation = LinearLayout.HORIZONTAL
-        vibRow.gravity = Gravity.CENTER_VERTICAL
-        val vibLabel = label("震动", 16f, C.TEXT)
         val vibToggle = ToggleView(this)
         vibToggle.setOn(vib, false)
-        vibToggle.pressable {
+        vibToggle.pressable(0.9f) {
             vib = !vib
             vibToggle.setOn(vib, true)
         }
-        vibRow.addView(vibLabel, LinearLayout.LayoutParams(0, WRAP, 1f))
-        vibRow.addView(vibToggle)
-        box.addView(vibRow, lp(MATCH, WRAP, 26))
+        box.addView(settingRow("震动", vibToggle, false), lp(MATCH, WRAP))
+        box.addView(hairline(), lp(MATCH, hair()))
 
-        // checks
-        box.addView(label("起床回查", 16f, C.TEXT), lp(WRAP, WRAP, 26))
-        val checkHint = label("关闭闹钟后每隔 4 分钟确认一次，没点“我醒了”就继续响", 12f, C.MUTED)
-        box.addView(checkHint, lp(WRAP, WRAP, 6))
-        val checkViews = ArrayList<TextView>()
-        val checkRow = LinearLayout(this)
-        checkRow.orientation = LinearLayout.HORIZONTAL
-        val checkNames = arrayOf("关闭", "1 次", "2 次")
-        fun styleCheck(v: TextView, on: Boolean, animate: Boolean) {
-            v.setTextColor(if (on) C.BG else C.TEXT)
-            if (animate) tint(v, if (on) C.ACCENT else C.SURFACE2, if (on) C.SURFACE2 else C.ACCENT)
-            else (v.background as GradientDrawable).setColor(if (on) C.ACCENT else C.SURFACE2)
-        }
-        for (i in 0 until 3) {
-            val cv = label(checkNames[i], 15f, C.TEXT)
-            cv.gravity = Gravity.CENTER
-            cv.background = roundBg(C.SURFACE2, dp(20).toFloat())
-            styleCheck(cv, checks == i, false)
-            checkViews.add(cv)
-            cv.pressable {
-                val old = checks
-                checks = i
-                if (old != i) {
-                    styleCheck(checkViews[old], false, true)
-                    styleCheck(cv, true, true)
-                }
-            }
-            val cp = LinearLayout.LayoutParams(0, dp(44), 1f)
-            cp.rightMargin = if (i < 2) dp(10) else 0
-            checkRow.addView(cv, cp)
-        }
-        box.addView(checkRow, lp(MATCH, WRAP, 12))
+        // wake check
+        val seg = SegView(this, arrayOf("关", "1 次", "2 次"))
+        seg.select(checks, false)
+        seg.onSelect = { checks = it }
+        box.addView(settingRow("起床回查", seg, false), lp(MATCH, WRAP))
+        box.addView(tv("关闭闹钟后每隔 4 分钟确认一次，没点“我醒了”就继续响", 12f, C.MUTED), lp(WRAP, WRAP, 0, 4))
 
-        // buttons
-        val btnRow = LinearLayout(this)
-        btnRow.orientation = LinearLayout.HORIZONTAL
-        btnRow.gravity = Gravity.CENTER_VERTICAL
-        val del = label("删除", 16f, C.DANGER)
-        del.setPadding(dp(8), dp(12), dp(20), dp(12))
-        del.visibility = if (isNew) View.INVISIBLE else View.VISIBLE
+        // footer
+        val footer = LinearLayout(this)
+        footer.orientation = LinearLayout.HORIZONTAL
+        footer.gravity = Gravity.CENTER_VERTICAL
         if (!isNew) {
+            val del = tv("删除", 16f, C.DANGER)
+            del.setPadding(0, dp(14), dp(28), dp(14))
             del.pressable {
-                if (src != null) {
-                    Scheduler.cancel(this, src.id)
-                    alarms.remove(src)
-                    AlarmStore.save(this, alarms)
-                    renderList(false)
-                    updateNext()
-                }
+                if (src != null) deleteAlarm(src)
                 close()
             }
+            footer.addView(del, LinearLayout.LayoutParams(WRAP, WRAP))
         }
-        val save = label("保存", 17f, C.BG)
-        save.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        val save = tv("保存", 16f, C.BG, "sans-serif-medium")
         save.gravity = Gravity.CENTER
-        save.background = roundBg(C.ACCENT, dp(28).toFloat())
-        save.pressable {
+        save.background = roundBg(C.TEXT, dp(27).toFloat())
+        save.pressable(0.98f) {
             val lb = et.text.toString().trim()
+            var id = -1
             if (src == null) {
                 val a = Alarm(AlarmStore.nextId(alarms), hour, minute, true, days, lb, vib, checks)
                 alarms.add(a)
                 commit(a)
+                id = a.id
             } else {
                 src.hour = hour
                 src.minute = minute
@@ -589,18 +553,17 @@ class MainActivity : Activity() {
                 src.checks = checks
                 commit(src)
             }
-            renderList(isNew)
+            renderList(id)
             updateNext()
             close()
         }
-        btnRow.addView(del, LinearLayout.LayoutParams(WRAP, WRAP))
-        btnRow.addView(save, LinearLayout.LayoutParams(0, dp(56), 1f))
-        box.addView(btnRow, lp(MATCH, WRAP, 30))
+        footer.addView(save, LinearLayout.LayoutParams(0, dp(54), 1f))
+        box.addView(footer, lp(MATCH, WRAP, 28))
 
         dlg.setContentView(sv)
-        sv.translationY = dp(700).toFloat()
+        sv.translationY = dp(720).toFloat()
         dlg.show()
-        sv.animate().translationY(0f).setStartDelay(0).setDuration(560)
-            .setInterpolator(DecelerateInterpolator(3f)).withLayer().start()
+        sv.animate().translationY(0f).setStartDelay(0).setDuration(520)
+            .setInterpolator(Ease.OUT).withLayer().start()
     }
 }
