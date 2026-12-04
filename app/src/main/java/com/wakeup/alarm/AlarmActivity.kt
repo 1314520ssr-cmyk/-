@@ -262,7 +262,7 @@ class AlarmActivity : Activity() {
     private fun showRing() {
         ringBtn.stop()
         tvTitle.swapText(if (AlarmState.label.isBlank()) "闹钟" else AlarmState.label)
-        tipView.text = if (AlarmState.totalChecks > 0) "关闭后过几分钟会再确认你是否起床" else ""
+        tipView.text = if (AlarmState.totalChecks > 0) "关闭后每隔 5 分钟会提醒你一次，共 " + AlarmState.totalChecks + " 次" else ""
         swap(ringBox, checkBox)
         startBreathing()
     }
@@ -270,7 +270,7 @@ class AlarmActivity : Activity() {
     private fun showCheck() {
         stopBreathing()
         tvTitle.swapText("还醒着吗")
-        checkSub.text = "确认 " + (AlarmState.checkIndex + 1) + " / " + AlarmState.totalChecks
+        checkSub.text = "提醒 " + (AlarmState.checkIndex + 1) + " / " + AlarmState.totalChecks
         swap(checkBox, ringBox)
         val remain = maxOf(1L, AlarmState.checkDeadline - System.currentTimeMillis())
         ringBtn.countdown(minOf(1f, remain.toFloat() / AlarmService.CHECK_WINDOW_MS.toFloat()), remain)
@@ -281,17 +281,18 @@ class AlarmActivity : Activity() {
         closing = true
         startService(Intent(this, AlarmService::class.java).setAction(AlarmService.ACT_RING_DONE))
         val mins = AlarmService.CHECK_DELAY_MS / 60000L
-        if (AlarmState.totalChecks > 0) showDone("起床成功", "$mins 分钟后会再确认一次，别又睡着了")
+        if (AlarmState.totalChecks > 0) showDone("起床成功", "$mins 分钟后会再提醒你，别又睡着了")
         else showDone("起床成功", "今天也要加油")
         handler.postDelayed({ finish() }, 2400L)
     }
 
     private fun onCheckTap() {
         if (closing) return
-        val more = AlarmState.checkIndex + 1 < AlarmState.totalChecks
+        val remain = AlarmState.totalChecks - (AlarmState.checkIndex + 1)
+        val more = remain > 0
         closing = true
         startService(Intent(this, AlarmService::class.java).setAction(AlarmService.ACT_CHECK_DONE))
-        if (more) showDone("收到", "还会再确认一次") else showDone("今天也要加油", "闹钟已全部结束")
+        if (more) showDone("收到", "还会再提醒 $remain 次") else showDone("今天也要加油", "闹钟已全部结束")
         handler.postDelayed({ finish() }, 2000L)
     }
 

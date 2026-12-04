@@ -34,7 +34,7 @@ object AlarmStore {
                 out.add(
                     Alarm(
                         o.getInt("id"), o.getInt("h"), o.getInt("m"), o.getBoolean("e"),
-                        d, o.optString("l", ""), o.optBoolean("v", true), o.optInt("c", 2)
+                        d, o.optString("l", ""), o.optBoolean("v", true), if (o.optInt("c", 5) > 0) 5 else 0
                     )
                 )
             }

@@ -51,7 +51,7 @@ class AlarmService : Service() {
         const val ACT_FORCE = "com.wakeup.alarm.FORCE"
         const val CHANNEL = "alarm_channel"
         const val NOTIF_ID = 42
-        const val CHECK_DELAY_MS = 4 * 60 * 1000L
+        const val CHECK_DELAY_MS = 5 * 60 * 1000L
         const val CHECK_COUNT = 2
         const val CHECK_WINDOW_MS = 30 * 1000L
     }
@@ -112,7 +112,7 @@ class AlarmService : Service() {
         stopOutput()
         val now = System.currentTimeMillis()
         val cfg = AlarmStore.load(this).firstOrNull { it.id == id }
-        AlarmState.totalChecks = cfg?.checks ?: 2
+        AlarmState.totalChecks = cfg?.checks ?: 5
         AlarmState.vibrate = cfg?.vibrate ?: true
         AlarmState.label = cfg?.label ?: ""
         AlarmState.alarmId = id

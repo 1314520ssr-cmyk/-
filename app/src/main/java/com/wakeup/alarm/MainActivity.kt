@@ -392,7 +392,7 @@ class MainActivity : Activity() {
         var minute = src?.minute ?: 0
         var days = src?.days ?: 127
         var vib = src?.vibrate ?: true
-        var checks = src?.checks ?: 2
+        var checks = if ((src?.checks ?: 5) > 0) 5 else 0
         val h24 = Fmt.is24(this)
 
         val dlg = Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
@@ -530,11 +530,11 @@ class MainActivity : Activity() {
         box.addView(hairline(), lp(MATCH, hair()))
 
         // wake check
-        val seg = SegView(this, arrayOf("关", "1 次", "2 次"))
-        seg.select(checks, false)
-        seg.onSelect = { checks = it }
-        box.addView(settingRow("起床回查", seg, false), lp(MATCH, WRAP))
-        box.addView(tv("关闭闹钟后每隔 4 分钟确认一次，没点“我醒了”就继续响", 12f, C.MUTED), lp(WRAP, WRAP, 0, 4))
+        val seg = SegView(this, arrayOf("关", "5 次"))
+        seg.select(if (checks > 0) 1 else 0, false)
+        seg.onSelect = { checks = if (it == 1) 5 else 0 }
+        box.addView(settingRow("起床提醒", seg, false), lp(MATCH, WRAP))
+        box.addView(tv("关闭闹钟后每隔 5 分钟提醒一次，共 5 次；没点“我醒了”就继续响", 12f, C.MUTED), lp(WRAP, WRAP, 0, 4))
 
         // footer
         val footer = LinearLayout(this)
