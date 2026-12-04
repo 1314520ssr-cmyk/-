@@ -45,6 +45,7 @@ class MainActivity : Activity() {
     private lateinit var banner: TextView
     private lateinit var formatBtn: TextView
     private lateinit var headRow: LinearLayout
+    private lateinit var headLine: View
     private lateinit var listBox: LinearLayout
     private val handler = Handler(Looper.getMainLooper())
     private val rows = HashMap<Int, View>()
@@ -82,6 +83,11 @@ class MainActivity : Activity() {
         Scheduler.rescheduleAll(this)
 
         val root = FrameLayout(this)
+        val glow = GlowView(this)
+        val gp = FrameLayout.LayoutParams(dp(380), dp(380), Gravity.TOP or Gravity.START)
+        gp.leftMargin = -dp(130)
+        gp.topMargin = dp(10)
+        root.addView(glow, gp)
         val scroll = ScrollView(this)
         scroll.isVerticalScrollBarEnabled = false
         scroll.overScrollMode = View.OVER_SCROLL_NEVER
@@ -132,7 +138,8 @@ class MainActivity : Activity() {
             openEditor(null)
         }
         col.addView(headRow, lp(MATCH, WRAP, 44))
-        col.addView(hairline(), lp(MATCH, hair()))
+        headLine = hairline()
+        col.addView(headLine, lp(MATCH, hair()))
 
         listBox = LinearLayout(this)
         listBox.orientation = LinearLayout.VERTICAL
@@ -157,10 +164,20 @@ class MainActivity : Activity() {
         intro()
     }
 
+    private fun rowIn(row: View, delay: Long, rise: Int) {
+        if (row is LinearLayout && row.childCount == 2) {
+            row.getChildAt(0).reveal(delay, rise)
+            row.getChildAt(1).growLine(delay + 120L)
+        } else {
+            row.reveal(delay, rise)
+        }
+    }
+
     private fun intro() {
         val items = listOf<View>(periodView, clock, dateView, nextView, headRow)
         items.forEachIndexed { i, v -> v.reveal(50L * i, 14) }
-        for (i in 0 until listBox.childCount) listBox.getChildAt(i).reveal(300L + 50L * i, 10)
+        headLine.growLine(300L)
+        for (i in 0 until listBox.childCount) rowIn(listBox.getChildAt(i), 340L + 60L * i, 10)
     }
 
     override fun onResume() {
@@ -212,14 +229,14 @@ class MainActivity : Activity() {
         val h24 = Fmt.is24(this)
         val h = c.get(Calendar.HOUR_OF_DAY)
         val d = dateFmt.format(c.time)
-        if (dateView.text.toString() != d) dateView.text = d
+        dateView.swapText(d)
         val per = if (h24) " " else Fmt.period(h)
-        if (periodView.text.toString() != per) periodView.text = per
+        periodView.swapText(per)
         clock.setText(Fmt.time(h, c.get(Calendar.MINUTE), h24), true)
     }
 
     private fun setNext(t: String) {
-        if (nextView.text.toString() != t) nextView.text = t
+        nextView.swapText(t)
     }
 
     private fun updateNext() {
@@ -256,7 +273,7 @@ class MainActivity : Activity() {
             val row = makeRow(a)
             rows[a.id] = row
             listBox.addView(row, lp(MATCH, WRAP))
-            if (a.id == newId) row.reveal(140L, 12)
+            if (a.id == newId) rowIn(row, 140L, 12)
         }
     }
 
@@ -425,8 +442,8 @@ class MainActivity : Activity() {
         tbox.addView(timeTv, lp(WRAP, WRAP, 6))
         tbox.addView(tv("点按时间修改", 12f, C.MUTED), lp(WRAP, WRAP, 10))
         fun refreshTime() {
-            periodTv.text = if (h24) " " else Fmt.period(hour)
-            timeTv.text = Fmt.time(hour, minute, h24)
+            periodTv.swapText(if (h24) " " else Fmt.period(hour))
+            timeTv.swapText(Fmt.time(hour, minute, h24))
         }
         refreshTime()
         tbox.pressable(0.98f) {
@@ -468,8 +485,9 @@ class MainActivity : Activity() {
         dayRow.orientation = LinearLayout.HORIZONTAL
         fun syncDays(animate: Boolean) {
             for (k in 0 until 7) styleChip(dayViews[k], ((days shr k) and 1) == 1, animate)
-            daysTv.text = Fmt.daysText(days)
+            daysTv.swapText(Fmt.daysText(days))
         }
+        dayRow.gravity = Gravity.CENTER_VERTICAL
         for (i in 0 until 7) {
             val v = tv(dayNames[i], 14f, C.MUTED)
             v.gravity = Gravity.CENTER
@@ -480,11 +498,10 @@ class MainActivity : Activity() {
                 days = days xor (1 shl i)
                 syncDays(true)
             }
-            val cell = FrameLayout(this)
-            cell.addView(v, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
-            dayRow.addView(cell, LinearLayout.LayoutParams(0, dp(44), 1f))
+            dayRow.addView(v, LinearLayout.LayoutParams(dp(36), dp(36)))
+            if (i < 6) dayRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         }
-        box.addView(dayRow, lp(MATCH, WRAP, 2))
+        box.addView(dayRow, lp(MATCH, WRAP, 6))
 
         val presets = LinearLayout(this)
         presets.orientation = LinearLayout.HORIZONTAL
@@ -565,5 +582,13 @@ class MainActivity : Activity() {
         dlg.show()
         sv.animate().translationY(0f).setStartDelay(0).setDuration(520)
             .setInterpolator(Ease.OUT).withLayer().start()
+        var k = 0
+        for (i in 0 until box.childCount) {
+            val ch = box.getChildAt(i)
+            if (ch === handle) continue
+            val d = 150L + 40L * k
+            if (ch.layoutParams.height == hair()) ch.growLine(d) else ch.reveal(d, 10)
+            k++
+        }
     }
 }

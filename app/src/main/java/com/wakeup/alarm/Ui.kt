@@ -3,12 +3,15 @@ package com.wakeup.alarm
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ArgbEvaluator
+import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -70,6 +73,31 @@ fun View.reveal(delayMs: Long, rise: Int = 14) {
         .setInterpolator(Ease.OUT).withLayer().start()
 }
 
+fun View.growLine(delayMs: Long) {
+    pivotX = 0f
+    scaleX = 0f
+    animate().scaleX(1f).setStartDelay(delayMs).setDuration(800).setInterpolator(Ease.OUT).start()
+}
+
+fun TextView.swapText(t: String) {
+    if (text.toString() == t) return
+    if (!isAttachedToWindow || alpha == 0f) {
+        text = t
+        return
+    }
+    val d = context.dpf(5f)
+    animate().alpha(0f).translationY(-d).setStartDelay(0).setDuration(150)
+        .setInterpolator(Ease.IN_OUT)
+        .withEndAction {
+            text = t
+            translationY = d
+            animate().alpha(1f).translationY(0f).setStartDelay(0).setDuration(400)
+                .setInterpolator(Ease.OUT).start()
+        }.start()
+}
+
+private fun mix(c: Int, alpha: Int): Int = (c and 0x00FFFFFF) or (alpha shl 24)
+
 private fun View.restorePress() {
     animate().scaleX(1f).scaleY(1f).alpha(1f).setStartDelay(0).setDuration(320)
         .setInterpolator(Ease.OUT).start()
@@ -100,18 +128,18 @@ fun styleChip(v: TextView, on: Boolean, animate: Boolean) {
     v.tag = on
     val g = v.background as GradientDrawable
     val sw = v.context.dp(1)
-    val fillTo = if (on) C.TEXT else C.SURFACE
-    val strokeTo = if (on) C.TEXT else C.FAINT
-    val textTo = if (on) C.BG else C.MUTED
+    val fillTo = if (on) mix(C.TEXT, 0x2A) else mix(C.TEXT, 0x00)
+    val strokeTo = if (on) mix(C.TEXT, 0xB0) else C.FAINT
+    val textTo = if (on) C.TEXT else C.MUTED
     if (!animate) {
         g.setColor(fillTo)
         g.setStroke(sw, strokeTo)
         v.setTextColor(textTo)
         return
     }
-    val fillFrom = if (on) C.SURFACE else C.TEXT
-    val strokeFrom = if (on) C.FAINT else C.TEXT
-    val textFrom = if (on) C.MUTED else C.BG
+    val fillFrom = if (on) mix(C.TEXT, 0x00) else mix(C.TEXT, 0x2A)
+    val strokeFrom = if (on) C.FAINT else mix(C.TEXT, 0xB0)
+    val textFrom = if (on) C.MUTED else C.TEXT
     val ev = ArgbEvaluator()
     val a = ValueAnimator.ofFloat(0f, 1f)
     a.duration = 300
@@ -146,6 +174,8 @@ class ClockText(ctx: Context, sizeDp: Float) : View(ctx) {
     private var shift = 0f
     private var digitW = 0f
     private var colonW = 0f
+    private var colonA = 1f
+    private var breath: ValueAnimator? = null
 
     init {
         paint.typeface = Typeface.create("sans-serif-thin", Typeface.NORMAL)
@@ -158,6 +188,27 @@ class ClockText(ctx: Context, sizeDp: Float) : View(ctx) {
     }
 
     private fun adv(ch: Char): Float = if (ch == ':') colonW else digitW
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        breath?.cancel()
+        val a = ValueAnimator.ofFloat(1f, 0.3f)
+        a.duration = 2200
+        a.repeatMode = ValueAnimator.REVERSE
+        a.repeatCount = ValueAnimator.INFINITE
+        a.interpolator = Ease.IN_OUT
+        a.addUpdateListener {
+            colonA = it.animatedValue as Float
+            invalidate()
+        }
+        a.start()
+        breath = a
+    }
+
+    override fun onDetachedFromWindow() {
+        breath?.cancel()
+        super.onDetachedFromWindow()
+    }
 
     fun setText(t: String, animate: Boolean) {
         if (t == cur) return
@@ -217,6 +268,7 @@ class ClockText(ctx: Context, sizeDp: Float) : View(ctx) {
                 paint.alpha = 255
             } else {
                 val s = ch.toString()
+                if (ch == ':') paint.alpha = (colonA * 255f).toInt()
                 canvas.drawText(s, x + (cell - paint.measureText(s)) / 2f, base, paint)
             }
             x += cell
@@ -460,5 +512,47 @@ object Fmt {
         val parts = ArrayList<String>()
         for (i in 0..6) if (((d shr i) and 1) == 1) parts.add(names[i])
         return "周" + parts.joinToString("、")
+    }
+}
+
+/** Very faint drifting light behind the hero. */
+class GlowView(ctx: Context) : View(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var ax: ObjectAnimator? = null
+    private var ay: ObjectAnimator? = null
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        val r = minOf(w, h) / 2f
+        val c0 = (C.ACCENT and 0x00FFFFFF) or (0x26 shl 24)
+        val c1 = C.ACCENT and 0x00FFFFFF
+        paint.shader = RadialGradient(w / 2f, h / 2f, r, intArrayOf(c0, c1), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        canvas.drawCircle(width / 2f, height / 2f, minOf(width, height) / 2f, paint)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        val x = ObjectAnimator.ofFloat(this, View.TRANSLATION_X, -context.dpf(40f), context.dpf(40f))
+        x.duration = 9000
+        x.repeatMode = ValueAnimator.REVERSE
+        x.repeatCount = ValueAnimator.INFINITE
+        x.interpolator = Ease.IN_OUT
+        val y = ObjectAnimator.ofFloat(this, View.TRANSLATION_Y, -context.dpf(26f), context.dpf(26f))
+        y.duration = 13000
+        y.repeatMode = ValueAnimator.REVERSE
+        y.repeatCount = ValueAnimator.INFINITE
+        y.interpolator = Ease.IN_OUT
+        x.start()
+        y.start()
+        ax = x
+        ay = y
+    }
+
+    override fun onDetachedFromWindow() {
+        ax?.cancel()
+        ay?.cancel()
+        super.onDetachedFromWindow()
     }
 }

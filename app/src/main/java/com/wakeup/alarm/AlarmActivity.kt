@@ -75,6 +75,10 @@ class AlarmActivity : Activity() {
         window.setBackgroundDrawable(ColorDrawable(C.BG))
 
         val root = FrameLayout(this)
+        val glow = GlowView(this)
+        val gp = FrameLayout.LayoutParams(dp(420), dp(420), Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+        gp.topMargin = dp(40)
+        root.addView(glow, gp)
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         col.gravity = Gravity.CENTER_HORIZONTAL
@@ -226,14 +230,16 @@ class AlarmActivity : Activity() {
     }
 
     private fun swap(show: View, hide: View) {
-        hide.animate().alpha(0f).translationY(-dp(12).toFloat()).setStartDelay(0).setDuration(260)
+        hide.animate().cancel()
+        hide.animate().alpha(0f).translationY(-dp(12).toFloat()).setStartDelay(0).setDuration(240)
             .setInterpolator(Ease.IN_OUT)
             .withEndAction { if (hide.alpha == 0f) hide.visibility = View.GONE }.start()
+        show.animate().cancel()
+        show.alpha = 1f
+        show.translationY = 0f
         show.visibility = View.VISIBLE
-        show.alpha = 0f
-        show.translationY = dp(16).toFloat()
-        show.animate().alpha(1f).translationY(0f).setStartDelay(140).setDuration(560)
-            .setInterpolator(Ease.OUT).withLayer().start()
+        val g = show as ViewGroup
+        for (i in 0 until g.childCount) g.getChildAt(i).reveal(120L + 90L * i, 14)
     }
 
     private fun startBreathing() {
@@ -255,7 +261,7 @@ class AlarmActivity : Activity() {
 
     private fun showRing() {
         ringBtn.stop()
-        tvTitle.text = if (AlarmState.label.isBlank()) "闹钟" else AlarmState.label
+        tvTitle.swapText(if (AlarmState.label.isBlank()) "闹钟" else AlarmState.label)
         tipView.text = if (AlarmState.totalChecks > 0) "关闭后过几分钟会再确认你是否起床" else ""
         swap(ringBox, checkBox)
         startBreathing()
@@ -263,7 +269,7 @@ class AlarmActivity : Activity() {
 
     private fun showCheck() {
         stopBreathing()
-        tvTitle.text = "还醒着吗"
+        tvTitle.swapText("还醒着吗")
         checkSub.text = "确认 " + (AlarmState.checkIndex + 1) + " / " + AlarmState.totalChecks
         swap(checkBox, ringBox)
         val remain = maxOf(1L, AlarmState.checkDeadline - System.currentTimeMillis())
@@ -303,13 +309,12 @@ class AlarmActivity : Activity() {
             v.animate().alpha(0f).setStartDelay(0).setDuration(240).setInterpolator(Ease.IN_OUT)
                 .withEndAction { v.visibility = View.GONE }.start()
         }
-        tvTitle.text = ""
+        tvTitle.swapText("")
         doneTitle.text = t
         doneSub.text = s
         doneBox.visibility = View.VISIBLE
-        doneBox.alpha = 0f
-        doneBox.translationY = dp(12).toFloat()
-        doneBox.animate().alpha(1f).translationY(0f).setStartDelay(200).setDuration(640)
-            .setInterpolator(Ease.OUT).start()
+        doneBox.alpha = 1f
+        doneTitle.reveal(220L, 14)
+        doneSub.reveal(360L, 12)
     }
 }
